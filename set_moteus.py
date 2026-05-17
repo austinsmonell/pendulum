@@ -4,9 +4,10 @@ import math
 
 class VelocityLimitExceeded(RuntimeError):
     pass
+class TemperatureLimitExceeded(RuntimeError):
+    pass
 
-
-async def set_moteus(motor, torque, max_torque=1.0, max_velocity=2.0,
+async def set_moteus(motor, torque, max_torque=1.0, max_velocity=2.0, max_temp = 60,
                     safety_brake_duration=3.0, safety_brake_dt=0.02):
     """Command a torque with safety clamps.
 
@@ -16,6 +17,15 @@ async def set_moteus(motor, torque, max_torque=1.0, max_velocity=2.0,
 
     Returns the new state from the controller.
     """
+    temp = motor.get_temp()
+    if temp > max_temp:
+        await motor.stop()
+        raise TemperatureLimitExceeded(
+            f"temperature {temp:+.0f} C exceeded max {max_temp} C, let motor/controller cool down"
+        )
+        
+
+
     if abs(torque) > max_torque:
         torque = math.copysign(max_torque, torque)
 
