@@ -7,7 +7,7 @@ class VelocityLimitExceeded(RuntimeError):
 class TemperatureLimitExceeded(RuntimeError):
     pass
 
-async def set_moteus(motor, torque, max_torque=1.0, max_velocity=2.0, max_temp = 60,
+async def set_moteus(motor, torque, max_torque=1.0, max_velocity=3.0, max_temp = 60,
                     safety_brake_duration=3.0, safety_brake_dt=0.02):
     """Command a torque with safety clamps.
 
