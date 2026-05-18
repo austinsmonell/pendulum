@@ -4,18 +4,26 @@ import asyncio
 # Either flag, or both. If both are True the sim runs first for sim_duration
 # seconds, then the hardware loop starts.
 run_hardware = True
-run_sim = True
-sim_duration = 20.0   # seconds; only used when both flags are True
+run_sim = False
+sim_duration = 30.0   # seconds; only used when both flags are True
 
 
 # Shared controller parameters
 dt = 0.02             # control period (s) — 50 Hz keeps the moteus watchdog happy
-target_pos = 0.5      # rev
+target_pos = 0.25      # rev
 pos_kp = 8
 pos_kd = 1
 pos_ki = 1
 integral_limit = 1  # clamp on |integral| to prevent windup
 max_torque_sim = 1.0  # sim has no set_moteus safety net; clamp here
+
+
+def make_controller():
+    from controller import PIDController
+    return PIDController(
+        target=target_pos, kp=pos_kp, kd=pos_kd, ki=pos_ki,
+        dt=dt, integral_limit=integral_limit,
+    )
 
 
 async def run_on_hardware():
@@ -28,27 +36,15 @@ async def run_on_hardware():
     )
 
     motor = MoteusMotor()
-    integral = 0.0
+    controller = make_controller()
 
     try:
         await initialize(motor)
 
         while True:
             try:
-                #_________________________Controller________________________________
-                pos_err = target_pos - motor.get_pos()
-                integral += pos_err * dt
-                if integral > integral_limit:
-                    integral = integral_limit
-                elif integral < -integral_limit:
-                    integral = -integral_limit
-                # Derivative on measurement (-kd * velocity) avoids derivative
-                # kick when target_pos changes and reuses the controller's vel.
-                torque_cmd = (pos_kp * pos_err
-                              + pos_ki * integral
-                              - pos_kd * motor.get_vel())
+                torque_cmd = controller.compute(motor.get_pos(), motor.get_vel())
                 await set_moteus(motor, torque_cmd)
-                #___________________________________________________________________
             except VelocityLimitExceeded as e:
                 print(f"safety stop: {e}")
                 break
@@ -70,7 +66,7 @@ async def run_in_sim(duration=None):
     from sim_motor import SimMotor
 
     motor = SimMotor("pendulum.xml")
-    integral = 0.0
+    controller = make_controller()
     steps_per_cycle = max(1, int(round(dt / motor.sim_dt)))
     deadline = None if duration is None else time.monotonic() + duration
 
@@ -80,24 +76,11 @@ async def run_in_sim(duration=None):
             while viewer.is_running():
                 if deadline is not None and time.monotonic() >= deadline:
                     break
-                #_________________________Controller________________________________
-                pos_err = target_pos - motor.get_pos()
-                integral += pos_err * dt
-                if integral > integral_limit:
-                    integral = integral_limit
-                elif integral < -integral_limit:
-                    integral = -integral_limit
-                torque_cmd = (pos_kp * pos_err
-                              + pos_ki * integral
-                              - pos_kd * motor.get_vel())
-                if torque_cmd > max_torque_sim:
-                    torque_cmd = max_torque_sim
-                elif torque_cmd < -max_torque_sim:
-                    torque_cmd = -max_torque_sim
+                torque_cmd = controller.compute(motor.get_pos(), motor.get_vel())
+                
                 motor.set_torque(torque_cmd)
                 motor.step_n(steps_per_cycle)
                 viewer.sync()
-                #___________________________________________________________________
                 print(f"pos={motor.get_pos():+.3f} rev  "
                       f"vel={motor.get_vel():+.3f} rev/s  "
                       f"trq={motor.get_trq():+.3f} Nm")

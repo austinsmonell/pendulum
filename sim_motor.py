@@ -40,7 +40,11 @@ class SimMotor:
             self.data.ctrl[self.actuator_id] = self._torque
             mujoco.mj_step(self.model, self.data)
 
-    def set_torque(self, torque):
+    def set_torque(self, torque, max_torque = 1):
+        if torque > max_torque:
+            torque = max_torque
+        elif torque < -max_torque:
+            torque = -max_torque
         self._torque = float(torque)
 
     def get_pos(self):
