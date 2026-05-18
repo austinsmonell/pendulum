@@ -11,10 +11,10 @@ async def main():
     target_torque = 0.5   # Nm
     dt = 0.02             # 50 Hz keeps the moteus watchdog happy
     target_pos = 0.5
-    pos_kp = 3.5
-    pos_kd = 0.1
-    pos_ki = 0
-    integral_limit = 1.0  # clamp on |integral| to prevent windup
+    pos_kp = 7
+    pos_kd = 1
+    pos_ki = 0.3
+    integral_limit = 0.5  # clamp on |integral| to prevent windup
 
     integral = 0.0        # PID integral accumulator
 
