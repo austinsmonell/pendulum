@@ -1,21 +1,32 @@
 import asyncio
+from collections import deque
 
 
 # Either flag, or both. If both are True the sim runs first for sim_duration
 # seconds, then the hardware loop starts.
 run_hardware = True
-run_sim = False
-sim_duration = 30.0   # seconds; only used when both flags are True
+run_sim = True
+sim_duration = 10.0   # seconds; only used when both flags are True
 
 
 # Shared controller parameters
-dt = 0.02             # control period (s) — 50 Hz keeps the moteus watchdog happy
-target_pos = 0.25      # rev
-pos_kp = 8
-pos_kd = 1
-pos_ki = 1
+dt = 0.01             # control period (s) — 50 Hz keeps the moteus watchdog happy
+target_pos = 0.5      # rev
+pos_kp = 6
+pos_kd = 0
+pos_ki = 0
 integral_limit = 1  # clamp on |integral| to prevent windup
 max_torque_sim = 1.0  # sim has no set_moteus safety net; clamp here
+avg_window = 50       # cycles
+
+
+class MovingAverage:
+    def __init__(self, window):
+        self.window = deque(maxlen=window)
+
+    def update(self, value):
+        self.window.append(float(value))
+        return sum(self.window) / len(self.window)
 
 
 def make_controller():
@@ -37,6 +48,10 @@ async def run_on_hardware():
 
     motor = MoteusMotor()
     controller = make_controller()
+    pos_avg = MovingAverage(avg_window)
+    vel_avg = MovingAverage(avg_window)
+    trq_avg = MovingAverage(avg_window)
+    temp_avg = MovingAverage(avg_window)
 
     try:
         await initialize(motor)
@@ -45,6 +60,10 @@ async def run_on_hardware():
             try:
                 torque_cmd = controller.compute(motor.get_pos(), motor.get_vel())
                 await set_moteus(motor, torque_cmd)
+                print(f"pos={pos_avg.update(motor.get_pos()):+.3f} rev  "
+                      f"vel={vel_avg.update(motor.get_vel()):+.3f} rev/s  "
+                      f"trq={trq_avg.update(motor.get_trq()):+.3f} Nm  "
+                      f"temp={temp_avg.update(motor.get_temp()):+.3f} C")
             except VelocityLimitExceeded as e:
                 print(f"safety stop: {e}")
                 break
@@ -67,6 +86,9 @@ async def run_in_sim(duration=None):
 
     motor = SimMotor("pendulum.xml")
     controller = make_controller()
+    pos_avg = MovingAverage(avg_window)
+    vel_avg = MovingAverage(avg_window)
+    trq_avg = MovingAverage(avg_window)
     steps_per_cycle = max(1, int(round(dt / motor.sim_dt)))
     deadline = None if duration is None else time.monotonic() + duration
 
@@ -81,9 +103,9 @@ async def run_in_sim(duration=None):
                 motor.set_torque(torque_cmd)
                 motor.step_n(steps_per_cycle)
                 viewer.sync()
-                print(f"pos={motor.get_pos():+.3f} rev  "
-                      f"vel={motor.get_vel():+.3f} rev/s  "
-                      f"trq={motor.get_trq():+.3f} Nm")
+                print(f"pos={pos_avg.update(motor.get_pos()):+.3f} rev  "
+                      f"vel={vel_avg.update(motor.get_vel()):+.3f} rev/s  "
+                      f"trq={trq_avg.update(motor.get_trq()):+.3f} Nm")
                 await asyncio.sleep(dt)
         finally:
             motor.stop()

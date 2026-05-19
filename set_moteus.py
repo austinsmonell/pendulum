@@ -59,5 +59,4 @@ async def set_moteus(motor, torque, max_torque=1.0, max_velocity=3.0, max_temp =
         query=True,
     )
     motor.last_state = state
-    print(f"pos={motor.get_pos():+.3f} rev  vel={motor.get_vel():+.3f} rev/s  trq={motor.get_trq():+.3f} Nm  temp={motor.get_temp():+.3f} C")
     return state
