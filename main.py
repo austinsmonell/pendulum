@@ -1,5 +1,6 @@
 import asyncio
 from collections import deque
+import math
 
 
 # Either flag, or both. If both are True the sim runs first for sim_duration
@@ -10,14 +11,24 @@ sim_duration = 10.0   # seconds; only used when both flags are True
 
 
 # Shared controller parameters
-dt = 0.01             # control period (s) — 50 Hz keeps the moteus watchdog happy
+controller_type = "lqr"   # "pid" or "lqr"
+dt = 0.01             # control period (s) — 100 Hz 
 target_pos = 0.5      # rev
-pos_kp = 6
-pos_kd = 0
-pos_ki = 0
+
+# PID gains
+pos_kp = 10
+pos_kd = 2
+pos_ki = 0.02
 integral_limit = 1  # clamp on |integral| to prevent windup
+
+# LQR plant params + cost weights
+lqr_Q_diag = (10.0, 1.0)  # [theta_err, theta_dot]
+lqr_R = 1.0
+
 max_torque_sim = 1.0  # sim has no set_moteus safety net; clamp here
 avg_window = 50       # cycles
+
+gravity, length, mass = -9.81, 0.44, 0.155
 
 
 class MovingAverage:
@@ -30,14 +41,27 @@ class MovingAverage:
 
 
 def make_controller():
-    from controller import PIDController
-    return PIDController(
-        target=target_pos, kp=pos_kp, kd=pos_kd, ki=pos_ki,
-        dt=dt, integral_limit=integral_limit,
-    )
+    if controller_type == "pid":
+        from controller import PIDController
+        return PIDController(
+            target=target_pos, kp=pos_kp, kd=pos_kd, ki=pos_ki,
+            dt=dt, integral_limit=integral_limit,
+        )
+    if controller_type == "lqr":
+        import numpy as np
+        from controller import LQRController
+        return LQRController(
+            target=target_pos,
+            constants=[gravity, length, mass],
+            lin_state = [math.pi, 0, 0],
+            Q=np.diag(lqr_Q_diag),
+            R=np.array([[lqr_R]]),
+            method="finite_differences"
+        )
+    raise ValueError(f"unknown controller_type: {controller_type!r}")
 
 
-async def run_on_hardware():
+async def run_on_hardware(controller):
     from moteus_wrapper import MoteusMotor
     from initialize import initialize
     from set_moteus import (
@@ -47,7 +71,6 @@ async def run_on_hardware():
     )
 
     motor = MoteusMotor()
-    controller = make_controller()
     pos_avg = MovingAverage(avg_window)
     vel_avg = MovingAverage(avg_window)
     trq_avg = MovingAverage(avg_window)
@@ -79,13 +102,13 @@ async def run_on_hardware():
         await asyncio.shield(asyncio.ensure_future(motor.stop()))
 
 
-async def run_in_sim(duration=None):
+async def run_in_sim(controller, duration=None):
     import time
     import mujoco.viewer
     from sim_motor import SimMotor
 
     motor = SimMotor("pendulum.xml")
-    controller = make_controller()
+    
     pos_avg = MovingAverage(avg_window)
     vel_avg = MovingAverage(avg_window)
     trq_avg = MovingAverage(avg_window)
@@ -112,15 +135,16 @@ async def run_in_sim(duration=None):
 
 
 async def main():
+    controller = make_controller()
     if not (run_hardware or run_sim):
         raise RuntimeError(
             "Set at least one of run_hardware / run_sim to True.")
     if run_sim:
         # If hardware is also enabled, time-box the sim; otherwise run until
         # the viewer is closed.
-        await run_in_sim(duration=sim_duration if run_hardware else None)
+        await run_in_sim(controller, duration=sim_duration if run_hardware else None)
     if run_hardware:
-        await run_on_hardware()
+        await run_on_hardware(controller)
 
 
 if __name__ == "__main__":

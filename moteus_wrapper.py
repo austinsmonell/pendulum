@@ -14,13 +14,13 @@ class MoteusMotor:
         return self.last_state
 
     def get_pos(self):
-        return self.last_state.values[moteus.Register.POSITION]
+        return -self.last_state.values[moteus.Register.POSITION]
 
     def get_vel(self):
-        return self.last_state.values[moteus.Register.VELOCITY]
+        return -self.last_state.values[moteus.Register.VELOCITY]
     
     def get_trq(self):
-        return self.last_state.values[moteus.Register.TORQUE]
+        return -self.last_state.values[moteus.Register.TORQUE]
     
     def get_temp(self):
         return self.last_state.values[moteus.Register.TEMPERATURE]

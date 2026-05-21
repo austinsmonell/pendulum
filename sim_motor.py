@@ -45,16 +45,16 @@ class SimMotor:
             torque = max_torque
         elif torque < -max_torque:
             torque = -max_torque
-        self._torque = float(torque)
+        self._torque = -float(torque)
 
     def get_pos(self):
-        return self.data.qpos[self.qpos_addr] / (2 * math.pi)
+        return -self.data.qpos[self.qpos_addr] / (2 * math.pi)
 
     def get_vel(self):
-        return self.data.qvel[self.qvel_addr] / (2 * math.pi)
+        return -self.data.qvel[self.qvel_addr] / (2 * math.pi)
 
     def get_trq(self):
-        return self._torque
+        return -self._torque
 
     def stop(self):
         self._torque = 0.0

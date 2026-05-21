@@ -54,7 +54,7 @@ async def set_moteus(motor, torque, max_torque=1.0, max_velocity=3.0, max_temp =
         velocity=0,
         kp_scale=0,
         kd_scale=0,
-        feedforward_torque=torque,
+        feedforward_torque=-torque,
         maximum_torque=max_torque,
         query=True,
     )
