@@ -34,17 +34,22 @@ class SimMotor:
     def sim_dt(self):
         return self.model.opt.timestep
 
+    def reset_state(self, pos=0.0, vel=0.0):
+        """Reset the sim to a given position/velocity (motor convention:
+        rev, rev/s). Sign matches get_pos/get_vel."""
+        mujoco.mj_resetData(self.model, self.data)
+        self.data.qpos[self.qpos_addr] = -pos * 2 * math.pi
+        self.data.qvel[self.qvel_addr] = -vel * 2 * math.pi
+        self._torque = 0.0
+        mujoco.mj_forward(self.model, self.data)
+
     def step_n(self, n):
         """Advance the sim by n physics steps, holding the current torque."""
         for _ in range(n):
             self.data.ctrl[self.actuator_id] = self._torque
             mujoco.mj_step(self.model, self.data)
 
-    def set_torque(self, torque, max_torque = 1):
-        if torque > max_torque:
-            torque = max_torque
-        elif torque < -max_torque:
-            torque = -max_torque
+    def set_torque(self, torque):
         self._torque = -float(torque)
 
     def get_pos(self):

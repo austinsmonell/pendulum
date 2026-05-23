@@ -1,19 +1,22 @@
 import asyncio
 from collections import deque
 import math
+import time
 
 
 # Either flag, or both. If both are True the sim runs first for sim_duration
 # seconds, then the hardware loop starts.
 run_hardware = True
 run_sim = True
-sim_duration = 10.0   # seconds; only used when both flags are True
+sim_duration = 15.0   # seconds; only used when both flags are True
 
 
 # Shared controller parameters
-controller_type = "lqr"   # "pid" or "lqr"
-dt = 0.01             # control period (s) — 100 Hz 
-target_pos = 0.5      # rev
+controller_type = "ppo"   # "pid", "lqr", or "ppo"
+dt = 0.01             # control period (s) — 100 Hz
+target_pos = 0.5     # rev
+
+ppo_model_path = "ppo_pendulum"  # saved PPO model (no .zip extension)
 
 # PID gains
 pos_kp = 10
@@ -22,11 +25,11 @@ pos_ki = 0.02
 integral_limit = 1  # clamp on |integral| to prevent windup
 
 # LQR plant params + cost weights
-lqr_Q_diag = (10.0, 1.0)  # [theta_err, theta_dot]
+lqr_Q_diag = (5.0, 1.0)  # [theta_err, theta_dot]
 lqr_R = 1.0
 
-max_torque_sim = 1.0  # sim has no set_moteus safety net; clamp here
-avg_window = 50       # cycles
+max_torque = 0.1  # sim has no set_moteus safety net; clamp here
+avg_window = 1       # cycles
 
 gravity, length, mass = -9.81, 0.44, 0.155
 
@@ -46,6 +49,7 @@ def make_controller():
         return PIDController(
             target=target_pos, kp=pos_kp, kd=pos_kd, ki=pos_ki,
             dt=dt, integral_limit=integral_limit,
+            max_torque=max_torque
         )
     if controller_type == "lqr":
         import numpy as np
@@ -56,7 +60,15 @@ def make_controller():
             lin_state = [math.pi, 0, 0],
             Q=np.diag(lqr_Q_diag),
             R=np.array([[lqr_R]]),
-            method="finite_differences"
+            method="finite_differences",
+            max_torque=max_torque
+        )
+    if controller_type == "ppo":
+        from controller import RLController
+        return RLController(
+            target=target_pos,
+            model_path=ppo_model_path,
+            max_torque=max_torque,
         )
     raise ValueError(f"unknown controller_type: {controller_type!r}")
 
@@ -78,23 +90,35 @@ async def run_on_hardware(controller):
 
     try:
         await initialize(motor)
+        
+        init_time = time.time()
+        next_iter = time.perf_counter()
 
         while True:
             try:
+                temp = temp_avg.update(motor.get_temp())
                 torque_cmd = controller.compute(motor.get_pos(), motor.get_vel())
                 await set_moteus(motor, torque_cmd)
-                print(f"pos={pos_avg.update(motor.get_pos()):+.3f} rev  "
-                      f"vel={vel_avg.update(motor.get_vel()):+.3f} rev/s  "
-                      f"trq={trq_avg.update(motor.get_trq()):+.3f} Nm  "
-                      f"temp={temp_avg.update(motor.get_temp()):+.3f} C")
-            except VelocityLimitExceeded as e:
-                print(f"safety stop: {e}")
-                break
-            except TemperatureLimitExceeded as e:
+                pos = pos_avg.update(motor.get_pos())
+                vel = vel_avg.update(motor.get_vel())
+                trq = trq_avg.update(motor.get_trq())
+                print(f"time={time.time()-init_time:+.3f} s  "
+                    f"pos={pos:+.3f} rev  "
+                    f"vel={vel:+.3f} rev/s  "
+                    f"trq_cmd={torque_cmd:+.3f} Nm  "
+                    f"trq={trq:+.3f} Nm  "
+                    f"temp={temp:+.3f} C")
+            except (VelocityLimitExceeded, TemperatureLimitExceeded) as e:
                 print(f"safety stop: {e}")
                 break
 
-            await asyncio.sleep(dt)
+            # Wait until next_iter, regardless of how inaccurate asyncio.sleep is
+            next_iter += dt
+            while True:
+                remaining = next_iter - time.perf_counter()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(remaining)
 
     finally:
         # Shield the stop so a cancellation (e.g. Ctrl+C) can't abort it
@@ -103,33 +127,48 @@ async def run_on_hardware(controller):
 
 
 async def run_in_sim(controller, duration=None):
-    import time
     import mujoco.viewer
     from sim_motor import SimMotor
 
     motor = SimMotor("pendulum.xml")
-    
     pos_avg = MovingAverage(avg_window)
     vel_avg = MovingAverage(avg_window)
     trq_avg = MovingAverage(avg_window)
     steps_per_cycle = max(1, int(round(dt / motor.sim_dt)))
-    deadline = None if duration is None else time.monotonic() + duration
 
     with mujoco.viewer.launch_passive(motor.model, motor.data) as viewer:
-        viewer.cam.lookat[2] += 1   # raise the camera focal point by 1 m
+        viewer.cam.lookat[2] += 1
+        sim_start = motor.data.time
+        wall_start = time.perf_counter()
+        
         try:
             while viewer.is_running():
-                if deadline is not None and time.monotonic() >= deadline:
+                if duration is not None and (motor.data.time - sim_start) >= duration:
                     break
-                torque_cmd = controller.compute(motor.get_pos(), motor.get_vel())
                 
+                # Run physics for this control cycle
+                torque_cmd = controller.compute(motor.get_pos(), motor.get_vel())
                 motor.set_torque(torque_cmd)
                 motor.step_n(steps_per_cycle)
                 viewer.sync()
-                print(f"pos={pos_avg.update(motor.get_pos()):+.3f} rev  "
+                
+                print(f"time={motor.data.time-sim_start:+.3f} s  "
+                      f"pos={pos_avg.update(motor.get_pos()):+.3f} rev  "
                       f"vel={vel_avg.update(motor.get_vel()):+.3f} rev/s  "
+                      f"trq_cmd={torque_cmd:+.3f} Nm  "
                       f"trq={trq_avg.update(motor.get_trq()):+.3f} Nm")
-                await asyncio.sleep(dt)
+                
+                # Synchronize wall clock to sim clock
+                sim_elapsed = motor.data.time - sim_start
+                wall_elapsed = time.perf_counter() - wall_start
+                lag = sim_elapsed - wall_elapsed  # positive means sim is ahead
+                
+                if lag > 0:
+                    # Sim is ahead — wait for wall clock to catch up
+                    target_wall = wall_start + sim_elapsed
+                    while time.perf_counter() < target_wall:
+                        await asyncio.sleep(max(0, target_wall - time.perf_counter()))
+                # If lag < 0, sim is behind — just run as fast as possible to catch up
         finally:
             motor.stop()
 
