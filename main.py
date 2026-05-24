@@ -8,7 +8,7 @@ import time
 # seconds, then the hardware loop starts.
 run_hardware = True
 run_sim = True
-sim_duration = 15.0   # seconds; only used when both flags are True
+sim_duration = 25.0   # seconds; only used when both flags are True
 
 
 # Shared controller parameters
@@ -28,7 +28,7 @@ integral_limit = 1  # clamp on |integral| to prevent windup
 lqr_Q_diag = (5.0, 1.0)  # [theta_err, theta_dot]
 lqr_R = 1.0
 
-max_torque = 0.1  # sim has no set_moteus safety net; clamp here
+max_torque = 0.15  # sim has no set_moteus safety net; clamp here
 avg_window = 1       # cycles
 
 gravity, length, mass = -9.81, 0.44, 0.155
