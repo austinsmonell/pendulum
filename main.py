@@ -7,12 +7,12 @@ import time
 # Either flag, or both. If both are True the sim runs first for sim_duration
 # seconds, then the hardware loop starts.
 run_hardware = True
-run_sim = True
-sim_duration = 25.0   # seconds; only used when both flags are True
+run_sim = False
+sim_duration = 10.0   # seconds; only used when both flags are True
 
 
 # Shared controller parameters
-controller_type = "ppo"   # "pid", "lqr", or "ppo"
+controller_type = "lqr"   # "pid", "lqr", or "ppo"
 dt = 0.01             # control period (s) — 100 Hz
 target_pos = 0.5     # rev
 
@@ -28,10 +28,17 @@ integral_limit = 1  # clamp on |integral| to prevent windup
 lqr_Q_diag = (5.0, 1.0)  # [theta_err, theta_dot]
 lqr_R = 1.0
 
-max_torque = 0.15  # sim has no set_moteus safety net; clamp here
+max_torque = 1.5  # sim has no set_moteus safety net; clamp here
 avg_window = 1       # cycles
 
 gravity, length, mass = -9.81, 0.44, 0.155
+
+# Hardware backend for run_on_hardware: "moteus" or "vesc"
+hardware_backend = "vesc"
+vesc_port = "COM4"
+vesc_pole_pairs = 15
+vesc_kt = 0.3588          # Nm/A; Kt = 8.27/Kv or 1.5*pole_pairs*flux_linkage
+vesc_direction = 1.0      # flip to -1.0 if the motor drives the wrong way
 
 
 class MovingAverage:
@@ -74,23 +81,28 @@ def make_controller():
 
 
 async def run_on_hardware(controller):
-    from moteus_wrapper import MoteusMotor
-    from initialize import initialize
-    from set_moteus import (
-        set_moteus,
-        VelocityLimitExceeded,
-        TemperatureLimitExceeded,
-    )
+    from set_moteus import VelocityLimitExceeded, TemperatureLimitExceeded
 
-    motor = MoteusMotor()
+    if hardware_backend == "moteus":
+        from moteus_wrapper import MoteusMotor
+        from initialize import initialize as init_fn
+        from set_moteus import set_moteus as set_fn
+        motor = MoteusMotor()
+    elif hardware_backend == "vesc":
+        from set_vesc import VescMotor, initialize_vesc as init_fn, set_vesc as set_fn
+        motor = VescMotor(port=vesc_port, pole_pairs=vesc_pole_pairs,
+                          kt=vesc_kt, direction=vesc_direction)
+    else:
+        raise ValueError(f"unknown hardware_backend: {hardware_backend!r}")
+
     pos_avg = MovingAverage(avg_window)
     vel_avg = MovingAverage(avg_window)
     trq_avg = MovingAverage(avg_window)
     temp_avg = MovingAverage(avg_window)
 
     try:
-        await initialize(motor)
-        
+        await init_fn(motor)
+
         init_time = time.time()
         next_iter = time.perf_counter()
 
@@ -98,7 +110,7 @@ async def run_on_hardware(controller):
             try:
                 temp = temp_avg.update(motor.get_temp())
                 torque_cmd = controller.compute(motor.get_pos(), motor.get_vel())
-                await set_moteus(motor, torque_cmd)
+                await set_fn(motor, torque_cmd)
                 pos = pos_avg.update(motor.get_pos())
                 vel = vel_avg.update(motor.get_vel())
                 trq = trq_avg.update(motor.get_trq())
@@ -130,7 +142,7 @@ async def run_in_sim(controller, duration=None):
     import mujoco.viewer
     from sim_motor import SimMotor
 
-    motor = SimMotor("pendulum.xml")
+    motor = SimMotor("pendulum_big.xml")
     pos_avg = MovingAverage(avg_window)
     vel_avg = MovingAverage(avg_window)
     trq_avg = MovingAverage(avg_window)
