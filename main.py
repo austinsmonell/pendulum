@@ -7,12 +7,12 @@ import time
 # Either flag, or both. If both are True the sim runs first for sim_duration
 # seconds, then the hardware loop starts.
 run_hardware = True
-run_sim = False
-sim_duration = 10.0   # seconds; only used when both flags are True
+run_sim = True
+sim_duration = 20.0   # seconds; only used when both flags are True
 
 
 # Shared controller parameters
-controller_type = "lqr"   # "pid", "lqr", or "ppo"
+controller_type = "ppo"   # "pid", "lqr", or "ppo"
 dt = 0.01             # control period (s) — 100 Hz
 target_pos = 0.5     # rev
 
@@ -28,7 +28,7 @@ integral_limit = 1  # clamp on |integral| to prevent windup
 lqr_Q_diag = (5.0, 1.0)  # [theta_err, theta_dot]
 lqr_R = 1.0
 
-max_torque = 1.5  # sim has no set_moteus safety net; clamp here
+max_torque = 0.5  # sim has no set_moteus safety net; clamp here
 avg_window = 1       # cycles
 
 gravity, length, mass = -9.81, 0.44, 0.155

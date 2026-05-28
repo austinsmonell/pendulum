@@ -32,8 +32,8 @@ class PendulumTrackingEnv(gym.Env):
 
     metadata = {"render_modes": ["human"], "render_fps": 100}
 
-    def __init__(self, model_path="pendulum.xml", target_pos=0.5, dt=0.05,
-                 max_torque=0.15, max_steps=500, render_mode=None):
+    def __init__(self, model_path="pendulum_big.xml", target_pos=0.5, dt=0.05,
+                 max_torque=0.15, max_steps=200, render_mode=None):
         super().__init__()
         self.target_pos = target_pos
         self.dt = dt
@@ -75,8 +75,8 @@ class PendulumTrackingEnv(gym.Env):
         super().reset(seed=seed)
         # Start hanging at the bottom with a small perturbation, so the policy
         # must pump energy by swinging back and forth to reach the top.
-        init_pos = self.np_random.uniform(-1, 0.5)          # rev
-        init_vel = self.np_random.uniform(-1, 0.5)            # rev/s
+        init_pos = self.np_random.uniform(-0.25, 0.25)          # rev
+        init_vel = self.np_random.uniform(-0.1, 0.1)            # rev/s
         self.motor.reset_state(pos=init_pos, vel=init_vel)
         self._step_count = 0
         self._prev_action = 0.0

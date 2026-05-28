@@ -8,7 +8,7 @@ from pendulum_env import PendulumTrackingEnv
 
 def main():
     parser = argparse.ArgumentParser(description="Train a PPO position-tracking controller.")
-    parser.add_argument("--timesteps", type=int, default=3_000_000)
+    parser.add_argument("--timesteps", type=int, default=5_000_000)
     parser.add_argument("--target", type=float, default=0.5, help="target position (rev)")
     parser.add_argument("--dt", type=float, default=0.05, help="control period (s)")
     parser.add_argument("--max-torque", type=float, default=0.15)

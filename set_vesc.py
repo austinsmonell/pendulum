@@ -10,6 +10,7 @@ the motor turns the wrong way for the control sign.
 """
 import asyncio
 import math
+import time
 
 from set_moteus import VelocityLimitExceeded, TemperatureLimitExceeded
 from vesc_test import VESC
@@ -18,55 +19,49 @@ from vesc_test import VESC
 class VescMotor:
     """Wraps the VESC serial driver with a moteus-like, state-caching API."""
 
-    def __init__(self, port="COM4", pole_pairs=15, kt=0.3588, direction=1.0):
+    def __init__(self, port="COM4", pole_pairs=15, kt=0.3588, direction=1.0,
+                 pos_filter_gain=0.1):
         self.vesc = VESC(port)
         self.pole_pairs = pole_pairs
         self.kt = kt
         self.direction = direction
+        self.pos_filter_gain = pos_filter_gain  # position correction gain
         self.last_state = None
-        # Position comes from the FOC observer angle (pid_pos), interpolated
-        # between Hall edges so it avoids the raw 4-deg Hall staircase. It is
-        # the *electrical* angle (wraps pole_pairs times per mechanical rev), so
-        # we unwrap it to continuous electrical revs and divide in get_pos.
-        self._pos_offset = 0.0   # unwrapped electrical revs captured at rezero
-        self._last_raw = None    # previous single-turn electrical reading (rev)
-        self._unwrapped = 0.0    # continuous multi-turn electrical position (rev)
+        # Raw position (Hall tachometer, multi-turn rev) is quantized at low
+        # speed by the 6 Hall states. It is interpolated between edges by
+        # integrating the raw erpm velocity (complementary filter).
+        self._pos_offset = 0.0   # tachometer revs captured at rezero
+        self._filt_pos = 0.0     # filtered mechanical position (rev)
+        self._last_time = None   # perf_counter at previous update
 
     async def update(self):
         """Query telemetry, cache it, and advance the position estimate."""
         self.last_state = self.vesc.get_values()
-        self._track_position(self.last_state)
+        self._update_position(self.last_state)
         return self.last_state
 
-    def _track_position(self, st):
-        # pid_pos: FOC observer *electrical* angle in degrees. Unwrap to a
-        # continuous multi-turn electrical rev count (get_pos divides by
-        # pole_pairs). Assumes < 0.5 electrical rev between updates; at 100 Hz
-        # with 15 pole pairs that's ~3.3 mechanical rev/s, well above pendulum
-        # speeds.
-        if st.get("pid_pos") is not None:
-            raw = (st["pid_pos"] / 360.0) % 1.0
-            if self._last_raw is None:
-                self._last_raw = raw
-            delta = raw - self._last_raw
-            if delta > 0.5:
-                delta -= 1.0
-            elif delta < -0.5:
-                delta += 1.0
-            self._unwrapped += delta
-            self._last_raw = raw
+    def _update_position(self, st):
+        # Complementary filter: integrate the raw erpm velocity to interpolate
+        # between the coarse Hall tachometer edges, then correct toward the
+        # quantized reading. Turns the 4-deg staircase into a ramp without the
+        # phase lag of a plain low-pass.
+        raw_pos = self.direction * (
+            st["tachometer"] / (6 * self.pole_pairs) - self._pos_offset)
+        raw_vel = self.get_vel()
+        now = time.perf_counter()
+        if self._last_time is None:
+            self._filt_pos = raw_pos
         else:
-            # Fallback: raw Hall tachometer (already multi-turn, 4-deg steps).
-            self._unwrapped = st["tachometer"] / (6 * self.pole_pairs)
+            dt = now - self._last_time
+            pred = self._filt_pos + raw_vel * dt
+            self._filt_pos = pred + self.pos_filter_gain * (raw_pos - pred)
+        self._last_time = now
 
     def get_pos(self):
-        # _unwrapped is in electrical revs (pid_pos is the electrical angle), so
-        # divide by pole_pairs to get mechanical revolutions.
-        return self.direction * (self._unwrapped - self._pos_offset) / self.pole_pairs
+        return self._filt_pos
 
     def get_vel(self):
-        rev_s = (self.last_state["erpm"] / self.pole_pairs) / 60.0
-        return self.direction * rev_s
+        return self.direction * (self.last_state["erpm"] / self.pole_pairs) / 60.0
 
     def get_trq(self):
         return self.direction * self.last_state["current_motor"] * self.kt
@@ -81,8 +76,10 @@ class VescMotor:
         self.vesc.set_current(0.0)
 
     async def rezero(self):
-        await self.update()
-        self._pos_offset = self._unwrapped
+        st = await self.update()
+        self._pos_offset = st["tachometer"] / (6 * self.pole_pairs)
+        self._filt_pos = 0.0
+        self._last_time = None
 
 
 async def initialize_vesc(motor, brake_duration=3.0, brake_current=2.0, dt=0.02):
