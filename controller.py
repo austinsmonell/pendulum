@@ -94,3 +94,48 @@ class RLController:
         )
         action, _ = self.model.predict(obs, deterministic=True)
         return float(action[0]) * self.max_torque
+
+
+class CascadedController:
+    """RL outer loop (low frequency) sets a position reference that an inner
+    LQR tracks at loop frequency.
+
+    - Inner: an LQRController, recomputed every tick toward the current
+      reference (stabilizing feedback, clamped to its own max_torque).
+    - Outer: a PPO policy queried every `outer_period` ticks; its [-1, 1]
+      action maps to a target position: reference = base_target + a * ref_span.
+
+    Same compute(pos, vel) -> torque interface as the other controllers.
+    Train the outer policy with cascade_env.CascadedRefEnv.
+    """
+
+    def __init__(self, lqr, model_path, base_target, ref_span=0.5,
+                 outer_period=10):
+        from stable_baselines3 import PPO
+        self.lqr = lqr
+        self.model = PPO.load(model_path)
+        self.base_target = base_target
+        self.ref_span = ref_span
+        self.outer_period = outer_period
+        self._tick = 0
+        self._reference = base_target
+        self.lqr.target = base_target
+
+    def _update_reference(self, pos, vel):
+        theta_err = (pos - self.base_target) * 2.0 * math.pi
+        theta_dot = vel * 2.0 * math.pi
+        obs = np.array(
+            [math.cos(theta_err), math.sin(theta_err), theta_dot],
+            dtype=np.float32,
+        )
+        action, _ = self.model.predict(obs, deterministic=True)
+        self._reference = self.base_target + float(action[0]) * self.ref_span
+        self.lqr.target = self._reference
+
+    def compute(self, pos, vel):
+        # Outer loop: refresh the LQR reference every outer_period ticks.
+        if self._tick % self.outer_period == 0:
+            self._update_reference(pos, vel)
+        self._tick += 1
+        # Inner loop: LQR stabilizes toward the current reference every tick.
+        return self.lqr.compute(pos, vel)

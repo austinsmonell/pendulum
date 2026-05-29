@@ -66,8 +66,10 @@ class PendulumTrackingEnv(gym.Env):
         theta_err = (pos - self.target_pos) * 2.0 * math.pi
         theta_dot = float(np.clip(vel * 2.0 * math.pi,
                                   -self.max_theta_dot, self.max_theta_dot))
+        energy = self.motor.data.energy[0] + self.motor.data.energy[1]
+        energy_err = float(energy) - self.energy_top
         return np.array(
-            [math.cos(theta_err), math.sin(theta_err), theta_dot],
+            [math.cos(theta_err), math.sin(theta_err), theta_dot, energy_err],
             dtype=np.float32,
         )
 

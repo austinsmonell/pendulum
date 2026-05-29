@@ -12,11 +12,16 @@ sim_duration = 10.0   # seconds; only used when both flags are True
 
 
 # Shared controller parameters
-controller_type = "ppo"   # "pid", "lqr", or "ppo"
+controller_type = "cascade"   # "pid", "lqr", "ppo", or "cascade"
 dt = 0.01             # control period (s) — 100 Hz
 target_pos = 0.5     # rev
 
 ppo_model_path = "ppo_pendulum"  # saved PPO model (no .zip extension)
+
+# Cascade: RL outer loop sets a reference, inner LQR tracks it at loop freq.
+cascade_model_path = "ppo_cascade"  # outer-loop policy (trained by train_cascade.py)
+cascade_ref_span = 0.5     # rev; RL reference = target_pos +/- this
+cascade_outer_period = 10  # inner LQR ticks per outer RL update (100 Hz -> 10 Hz)
 
 # PID gains
 pos_kp = 10
@@ -39,16 +44,6 @@ vesc_port = "COM4"
 vesc_pole_pairs = 15
 vesc_kt = 0.3588          # Nm/A; Kt = 8.27/Kv or 1.5*pole_pairs*flux_linkage
 vesc_direction = 1.0      # flip to -1.0 if the motor drives the wrong way
-
-
-class MovingAverage:
-    def __init__(self, window):
-        self.window = deque(maxlen=window)
-
-    def update(self, value):
-        self.window.append(float(value))
-        return sum(self.window) / len(self.window)
-
 
 def make_controller():
     if controller_type == "pid":
@@ -77,6 +72,25 @@ def make_controller():
             model_path=ppo_model_path,
             max_torque=max_torque,
         )
+    if controller_type == "cascade":
+        import numpy as np
+        from controller import LQRController, CascadedController
+        lqr = LQRController(
+            target=target_pos,
+            constants=[gravity, length, mass],
+            lin_state=[math.pi, 0, 0],
+            Q=np.diag(lqr_Q_diag),
+            R=np.array([[lqr_R]]),
+            method="finite_differences",
+            max_torque=max_torque,
+        )
+        return CascadedController(
+            lqr=lqr,
+            model_path=cascade_model_path,
+            base_target=target_pos,
+            ref_span=cascade_ref_span,
+            outer_period=cascade_outer_period,
+        )
     raise ValueError(f"unknown controller_type: {controller_type!r}")
 
 
@@ -95,11 +109,6 @@ async def run_on_hardware(controller):
     else:
         raise ValueError(f"unknown hardware_backend: {hardware_backend!r}")
 
-    pos_avg = MovingAverage(avg_window)
-    vel_avg = MovingAverage(avg_window)
-    trq_avg = MovingAverage(avg_window)
-    temp_avg = MovingAverage(avg_window)
-
     try:
         await init_fn(motor)
 
@@ -108,12 +117,12 @@ async def run_on_hardware(controller):
 
         while True:
             try:
-                temp = temp_avg.update(motor.get_temp())
+                temp = motor.get_temp()
                 torque_cmd = controller.compute(motor.get_pos(), motor.get_vel())
                 await set_fn(motor, torque_cmd)
-                pos = pos_avg.update(motor.get_pos())
-                vel = vel_avg.update(motor.get_vel())
-                trq = trq_avg.update(motor.get_trq())
+                pos = motor.get_pos()
+                vel = motor.get_vel()
+                trq = motor.get_trq()
                 print(f"time={time.time()-init_time:+.3f} s  "
                     f"pos={pos:+.3f} rev  "
                     f"vel={vel:+.3f} rev/s  "
@@ -143,9 +152,6 @@ async def run_in_sim(controller, duration=None):
     from sim_motor import SimMotor
 
     motor = SimMotor("pendulum_big.xml")
-    pos_avg = MovingAverage(avg_window)
-    vel_avg = MovingAverage(avg_window)
-    trq_avg = MovingAverage(avg_window)
     steps_per_cycle = max(1, int(round(dt / motor.sim_dt)))
 
     with mujoco.viewer.launch_passive(motor.model, motor.data) as viewer:
@@ -165,10 +171,10 @@ async def run_in_sim(controller, duration=None):
                 viewer.sync()
                 
                 print(f"time={motor.data.time-sim_start:+.3f} s  "
-                      f"pos={pos_avg.update(motor.get_pos()):+.3f} rev  "
-                      f"vel={vel_avg.update(motor.get_vel()):+.3f} rev/s  "
+                      f"pos={motor.get_pos():+.3f} rev  "
+                      f"vel={motor.get_vel():+.3f} rev/s  "
                       f"trq_cmd={torque_cmd:+.3f} Nm  "
-                      f"trq={trq_avg.update(motor.get_trq()):+.3f} Nm")
+                      f"trq={motor.get_trq():+.3f} Nm")
                 
                 # Synchronize wall clock to sim clock
                 sim_elapsed = motor.data.time - sim_start
