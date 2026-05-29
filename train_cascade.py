@@ -10,10 +10,12 @@ def main():
     parser = argparse.ArgumentParser(
         description="Train the RL outer loop (reference-setpoint) for the cascade.")
     parser.add_argument("--timesteps", type=int, default=2_000_000)
-    parser.add_argument("--target", type=float, default=0.5, help="base target (rev)")
+    parser.add_argument("--target", type=float, default=(0.5, 0.0), help="base target (rev)")
     parser.add_argument("--ref-span", type=float, default=0.5,
-                        help="reference range: target +/- this (rev)")
-    parser.add_argument("--outer-period", type=int, default=5,
+                        help="position-target range: target +/- this (rev)")
+    parser.add_argument("--vel-span", type=float, default=2.0,
+                        help="velocity-target range: +/- this (rev/s)")
+    parser.add_argument("--outer-period", type=int, default=10,
                         help="inner LQR ticks per outer RL step")
     parser.add_argument("--max-torque", type=float, default=0.4)
     parser.add_argument("--n-envs", type=int, default=8)
@@ -24,6 +26,7 @@ def main():
     env_kwargs = dict(
         base_target=args.target,
         ref_span=args.ref_span,
+        vel_span=args.vel_span,
         outer_period=args.outer_period,
         max_torque=args.max_torque,
     )
@@ -38,7 +41,7 @@ def main():
         gae_lambda=0.95,
         gamma=0.99,
         learning_rate=3e-4,
-        ent_coef=0.0,
+        ent_coef=0.01,   # exploration: avoid collapsing to a constant action
     )
     if args.warmstart:
         warmstart_path = args.out

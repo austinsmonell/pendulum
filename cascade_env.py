@@ -22,13 +22,14 @@ from controller import LQRController
 class CascadedRefEnv(gym.Env):
     metadata = {"render_modes": ["human"], "render_fps": 100}
 
-    def __init__(self, model_path="pendulum_big.xml", base_target=0.5,
-                 ref_span=0.5, dt=0.01, outer_period=10, max_torque=0.4,
-                 max_outer_steps=300, constants=(0, 0, 0),
-                 lqr_Q=(5.0, 1.0), lqr_R=1.0, render_mode=None):
+    def __init__(self, model_path="pendulum_big.xml", base_target=(0.5, 0.0),
+                 ref_span=0.5, vel_span=2.0, dt=0.01, outer_period=10,
+                 max_torque=0.4, max_outer_steps=800, constants=(0, 0, 0),
+                 lqr_Q=(4.0, 0.5), lqr_R=1.0, render_mode=None):
         super().__init__()
         self.base_target = base_target
         self.ref_span = ref_span
+        self.vel_span = vel_span
         self.dt = dt
         self.outer_period = outer_period
         self.max_outer_steps = max_outer_steps
@@ -48,14 +49,15 @@ class CascadedRefEnv(gym.Env):
         # and capture the energy of the upright at rest as the swing-up target.
         self.motor.model.opt.enableflags |= mujoco.mjtEnableBit.mjENBL_ENERGY
         self.energy_weight = 1.0
-        self.motor.reset_state(pos=self.base_target, vel=0.0)
+        self.motor.reset_state(pos=self.base_target[0], vel=0.0)
         self.energy_top = float(self.motor.data.energy[0])  # PE at top, KE=0
 
         self.max_theta_dot = 30.0
         obs_low = np.array([-1.0, -1.0, -self.max_theta_dot, 0], dtype=np.float32)
         obs_high = np.array([1.0, 1.0, self.max_theta_dot, self.energy_top*2], dtype=np.float32)
         self.observation_space = spaces.Box(obs_low, obs_high, dtype=np.float32)
-        self.action_space = spaces.Box(-1.0, 1.0, shape=(1,), dtype=np.float32)
+        # action = [position-target scale, velocity-target scale], both [-1, 1]
+        self.action_space = spaces.Box(-1.0, 1.0, shape=(2,), dtype=np.float32)
 
         self._outer_count = 0
         self._viewer = None
@@ -63,7 +65,7 @@ class CascadedRefEnv(gym.Env):
     def _obs(self):
         pos = self.motor.get_pos()
         vel = self.motor.get_vel()
-        theta_err = (pos - self.base_target) * 2.0 * math.pi
+        theta_err = (pos - self.base_target[0]) * 2.0 * math.pi
         theta_dot = float(np.clip(vel * 2.0 * math.pi,
                                   -self.max_theta_dot, self.max_theta_dot))
         energy = self.motor.data.energy[0] + self.motor.data.energy[1]
@@ -83,20 +85,16 @@ class CascadedRefEnv(gym.Env):
         energy = self.motor.data.energy[0] + self.motor.data.energy[1]
         energy_err = float(energy) - self.energy_top
 
-        theta_err = (pos - self.base_target) * 2.0 * math.pi
+        theta_err = (pos - self.base_target[0]) * 2.0 * math.pi
         # Wrap to [-pi, pi] so the balance term matches the cos/sin observation.
         theta_err = (theta_err + math.pi) % (2.0 * math.pi) - math.pi
-        theta_dot = vel * 2.0 * math.pi
+        theta_dot_err = (vel - self.base_target[1]) * 2.0 * math.pi
         # Sharp position/velocity well confined to near the top, to capture and
-        # hold the upright once the energy term has brought it there.
-        upright_gate = 0#math.exp(-(theta_err ** 2) / (2.0 * 0.5 ** 2))
-        # Penalize torque *changes* to keep the holding effort smooth.
-        # d_action = a - self._prev_action
-        # self._prev_action = a
+        # hold the upright once the energy term has brought it there. Gating it
+        # keeps the energy term free to drive large swings during swing-up.
+        upright_gate = math.exp(-(theta_err ** 2) / (2.0 * 0.5 ** 2))
         reward = -(self.energy_weight * energy_err ** 2
-                   + 0.5 * (1.0 * theta_err ** 2 + 0.05 * theta_dot ** 2))
-                #    + 0.00 * torque ** 2
-                #    + 0.03 * d_action ** 2)
+                   + 0.5 * upright_gate * (1.0 * theta_err ** 2 + 0.0 * theta_dot_err ** 2))
         return reward
 
     def reset(self, *, seed=None, options=None):
@@ -108,9 +106,11 @@ class CascadedRefEnv(gym.Env):
         return self._obs(), {}
 
     def step(self, action):
-        # Outer action -> position reference for the inner LQR.
-        ref = self.base_target + float(np.clip(action[0], -1.0, 1.0)) * self.ref_span
-        self.lqr.target = ref
+        # Outer action -> position + velocity reference for the inner LQR.
+        a = np.clip(action, -1.0, 1.0)
+        pos_ref = self.base_target[0] + float(a[0]) * self.ref_span
+        vel_ref = self.base_target[1] + float(a[1]) * self.vel_span
+        self.lqr.target = [pos_ref, vel_ref]
 
         # Inner loop: LQR stabilizes toward the reference for outer_period ticks.
         reward = 0.0

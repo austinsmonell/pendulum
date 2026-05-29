@@ -20,7 +20,8 @@ ppo_model_path = "ppo_pendulum"  # saved PPO model (no .zip extension)
 
 # Cascade: RL outer loop sets a reference, inner LQR tracks it at loop freq.
 cascade_model_path = "ppo_cascade"  # outer-loop policy (trained by train_cascade.py)
-cascade_ref_span = 0.5     # rev; RL reference = target_pos +/- this
+cascade_ref_span = 0.5     # rev; RL position target = target_pos +/- this
+cascade_vel_span = 2.0     # rev/s; RL velocity target = +/- this
 cascade_outer_period = 10  # inner LQR ticks per outer RL update (100 Hz -> 10 Hz)
 
 # PID gains
@@ -49,7 +50,7 @@ def make_controller():
     if controller_type == "pid":
         from controller import PIDController
         return PIDController(
-            target=target_pos, kp=pos_kp, kd=pos_kd, ki=pos_ki,
+            target=[target_pos, 0.0], kp=pos_kp, kd=pos_kd, ki=pos_ki,
             dt=dt, integral_limit=integral_limit,
             max_torque=max_torque
         )
@@ -57,7 +58,7 @@ def make_controller():
         import numpy as np
         from controller import LQRController
         return LQRController(
-            target=target_pos,
+            target=[target_pos, 0.0],
             constants=[gravity, length, mass],
             lin_state = [math.pi, 0, 0],
             Q=np.diag(lqr_Q_diag),
@@ -68,7 +69,7 @@ def make_controller():
     if controller_type == "ppo":
         from controller import RLController
         return RLController(
-            target=target_pos,
+            target=[target_pos, 0.0],
             model_path=ppo_model_path,
             max_torque=max_torque,
         )
@@ -76,7 +77,7 @@ def make_controller():
         import numpy as np
         from controller import LQRController, CascadedController
         lqr = LQRController(
-            target=target_pos,
+            target=[target_pos, 0.0],
             constants=[gravity, length, mass],
             lin_state=[math.pi, 0, 0],
             Q=np.diag(lqr_Q_diag),
@@ -87,8 +88,9 @@ def make_controller():
         return CascadedController(
             lqr=lqr,
             model_path=cascade_model_path,
-            base_target=target_pos,
+            base_target=[target_pos, 0.0],
             ref_span=cascade_ref_span,
+            vel_span=cascade_vel_span,
             outer_period=cascade_outer_period,
         )
     raise ValueError(f"unknown controller_type: {controller_type!r}")
