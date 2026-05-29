@@ -11,9 +11,10 @@ def main():
     parser.add_argument("--timesteps", type=int, default=5_000_000)
     parser.add_argument("--target", type=float, default=0.5, help="target position (rev)")
     parser.add_argument("--dt", type=float, default=0.05, help="control period (s)")
-    parser.add_argument("--max-torque", type=float, default=0.15)
+    parser.add_argument("--max-torque", type=float, default=0.4)
     parser.add_argument("--n-envs", type=int, default=8)
     parser.add_argument("--out", default="ppo_pendulum", help="output model path (no extension)")
+    parser.add_argument("--warmstart", type=bool, default=False)
     args = parser.parse_args()
 
     env_kwargs = dict(
@@ -34,9 +35,21 @@ def main():
         learning_rate=3e-4,
         ent_coef=0.0,
     )
-    model.learn(total_timesteps=args.timesteps, progress_bar=True)
-    model.save(args.out)
-    print(f"saved model to {args.out}.zip")
+    if args.warmstart:
+        warmstart_path = args.out
+        model = PPO.load(warmstart_path, env=env)
+    
+    
+
+    try:
+        print("Training started. Press Ctrl+C to force stop and save.")
+        model.learn(total_timesteps=args.timesteps, progress_bar=True)
+    except KeyboardInterrupt:
+        print("\nTraining interrupted by user!")
+    finally:
+        # This block always runs, ensuring your model is safely saved
+        model.save(args.out)
+        print(f"saved model to {args.out}.zip")
 
 
 if __name__ == "__main__":
