@@ -60,7 +60,7 @@ class PIDController:
         self.max_torque = max_torque
 
     def compute(self, pos, vel):
-        err = self.target - pos
+        err = self.target[0] - pos
         self.integral += err * self.dt
         if self.integral > self.integral_limit:
             self.integral = self.integral_limit
@@ -69,6 +69,15 @@ class PIDController:
         u = self.kp * err + self.ki * self.integral - self.kd * vel
         trq_cmd = np.clip(u, -self.max_torque, self.max_torque)
         return trq_cmd
+
+    @property
+    def target_pos(self):
+        return self.target[0]
+
+    @property
+    def target_vel(self):
+        # PID drives velocity to zero implicitly (the -kd*vel term).
+        return self.target[1]
 
 
 class LQRController:
@@ -111,6 +120,15 @@ class LQRController:
         trq_cmd = np.clip(float(u[0]), -self.max_torque, self.max_torque)
         return trq_cmd
 
+    @property
+    def target_pos(self):
+        # target = [theta_target, theta_dot_target]; expose the position only
+        return self.target[0]
+
+    @property
+    def target_vel(self):
+        return self.target[1]
+
 
 class RLController:
     """PPO policy trained with pendulum_env.PendulumTrackingEnv.
@@ -122,7 +140,7 @@ class RLController:
     def __init__(self, target, model_path, max_torque=1,
                  plant_model="pendulum_big.xml", max_theta_dot=30.0):
         from stable_baselines3 import PPO
-        self.target = target
+        self.target = target[0]
         self.max_torque = max_torque
         self.max_theta_dot = max_theta_dot
         self.model = PPO.load(model_path)
@@ -142,6 +160,15 @@ class RLController:
         )
         action, _ = self.model.predict(obs, deterministic=True)
         return float(action[0]) * self.max_torque
+
+    @property
+    def target_pos(self):
+        return self.target[0]
+
+    @property
+    def target_vel(self):
+        # The torque PPO doesn't command a velocity target.
+        return self.target[1]
 
 
 class CascadedController:
@@ -199,3 +226,12 @@ class CascadedController:
         self._tick += 1
         # Inner loop: LQR stabilizes toward the current reference every tick.
         return self.lqr.compute(pos, vel)
+
+    @property
+    def target_pos(self):
+        # Dynamic: reflects the most recent reference set by the outer loop.
+        return self.lqr.target[0]
+
+    @property
+    def target_vel(self):
+        return self.lqr.target[1]

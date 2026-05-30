@@ -12,9 +12,9 @@ sim_duration = 10.0   # seconds; only used when both flags are True
 
 
 # Shared controller parameters
-controller_type = "lqr"   # "pid", "lqr", "ppo", or "cascade"
+controller_type = "cascade"   # "pid", "lqr", "ppo", or "cascade"
 dt = 0.01             # control period (s) — 100 Hz
-target_pos = 0.5     # rev
+target = (0.5, 0.0)     # rev, revs/s
 
 ppo_model_path = "ppo_pendulum"  # saved PPO model (no .zip extension)
 
@@ -50,7 +50,7 @@ def make_controller():
     if controller_type == "pid":
         from controller import PIDController
         return PIDController(
-            target=[target_pos, 0.0], kp=pos_kp, kd=pos_kd, ki=pos_ki,
+            target=target, kp=pos_kp, kd=pos_kd, ki=pos_ki,
             dt=dt, integral_limit=integral_limit,
             max_torque=max_torque
         )
@@ -58,7 +58,7 @@ def make_controller():
         import numpy as np
         from controller import LQRController
         return LQRController(
-            target=[target_pos, 0.0],
+            target=target,
             constants=[gravity, length, mass],
             lin_state = [math.pi, 0, 0],
             Q=np.diag(lqr_Q_diag),
@@ -69,7 +69,7 @@ def make_controller():
     if controller_type == "ppo":
         from controller import RLController
         return RLController(
-            target=[target_pos, 0.0],
+            target=target,
             model_path=ppo_model_path,
             max_torque=max_torque,
         )
@@ -77,7 +77,7 @@ def make_controller():
         import numpy as np
         from controller import LQRController, CascadedController
         lqr = LQRController(
-            target=[target_pos, 0.0],
+            target=target,
             constants=[gravity, length, mass],
             lin_state=[math.pi, 0, 0],
             Q=np.diag(lqr_Q_diag),
@@ -88,7 +88,7 @@ def make_controller():
         return CascadedController(
             lqr=lqr,
             model_path=cascade_model_path,
-            base_target=[target_pos, 0.0],
+            base_target=target,
             ref_span=cascade_ref_span,
             vel_span=cascade_vel_span,
             outer_period=cascade_outer_period,
@@ -126,9 +126,11 @@ async def run_on_hardware(controller):
                 pos = motor.get_pos()
                 vel = motor.get_vel()
                 trq = motor.get_trq()
-                if iter % print_period/dt == 1:
+                if iter % int(print_period/dt) == 1:
                     print(f"time={time.perf_counter()-init_time:+.3f} s  "
+                        f"pos_cmd={controller.target_pos:+.3f} rev  "
                         f"pos={pos:+.3f} rev  "
+                        f"vel_cmd={controller.target_vel:+.3f} rev/s  "
                         f"vel={vel:+.3f} rev/s  "
                         f"trq_cmd={torque_cmd:+.3f} Nm  "
                         f"trq={trq:+.3f} Nm  "
@@ -161,7 +163,9 @@ async def run_in_sim(controller, duration=None):
         wall_start = time.perf_counter()
         
         try:
-            while viewer.is_running():
+            iter = 0
+            while True:
+                iter += 1
                 if duration is not None and (motor.data.time - sim_start) >= duration:
                     break
                 
@@ -170,9 +174,11 @@ async def run_in_sim(controller, duration=None):
                 motor.set_torque(torque_cmd)
                 motor.step_n(steps_per_cycle)
                 viewer.sync()
-                if iter % print_period/dt == 1:
+                if iter % int(print_period/dt) == 1:
                     print(f"time={motor.data.time-sim_start:+.3f} s  "
+                        f"pos_cmd={controller.target_pos:+.3f} rev  "
                         f"pos={motor.get_pos():+.3f} rev  "
+                        f"vel_cmd={controller.target_vel:+.3f} rev/s  "
                         f"vel={motor.get_vel():+.3f} rev/s  "
                         f"trq_cmd={torque_cmd:+.3f} Nm  "
                         f"trq={motor.get_trq():+.3f} Nm")

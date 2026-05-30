@@ -9,7 +9,7 @@ from cascade_env import CascadedRefEnv
 def main():
     parser = argparse.ArgumentParser(
         description="Train the RL outer loop (reference-setpoint) for the cascade.")
-    parser.add_argument("--timesteps", type=int, default=2_000_000)
+    parser.add_argument("--timesteps", type=int, default=5_000_000)
     parser.add_argument("--target", type=float, default=(0.5, 0.0), help="base target (rev)")
     parser.add_argument("--ref-span", type=float, default=0.5,
                         help="position-target range: target +/- this (rev)")

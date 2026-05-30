@@ -24,7 +24,7 @@ class CascadedRefEnv(gym.Env):
 
     def __init__(self, model_path="pendulum_big.xml", base_target=(0.5, 0.0),
                  ref_span=0.5, vel_span=2.0, dt=0.01, outer_period=10,
-                 max_torque=0.4, max_outer_steps=100, constants=(0, 0, 0),
+                 max_torque=0.4, max_outer_steps=200, constants=(0, 0, 0),
                  lqr_Q=(10.0, 1.0), lqr_R=1.0, render_mode=None):
         super().__init__()
         self.base_target = base_target
@@ -44,7 +44,7 @@ class CascadedRefEnv(gym.Env):
             lin_state=[math.pi, 0, 0],
             Q=np.diag(lqr_Q), R=np.array([[lqr_R]]),
             method="finite_differences", max_torque=max_torque)
-
+        self.lqr._prev_target = base_target
         # Enable MuJoCo's KE/PE computation (data.energy = [potential, kinetic])
         # and capture the energy of the upright at rest as the swing-up target.
         self.motor.model.opt.enableflags |= mujoco.mjtEnableBit.mjENBL_ENERGY
@@ -58,7 +58,7 @@ class CascadedRefEnv(gym.Env):
         self.observation_space = spaces.Box(obs_low, obs_high, dtype=np.float32)
         # action = [position-target scale, velocity-target scale], both [-1, 1]
         self.action_space = spaces.Box(-1.0, 1.0, shape=(2,), dtype=np.float32)
-
+        self._prev_action = 0.0
         self._outer_count = 0
         self._viewer = None
 
@@ -78,12 +78,12 @@ class CascadedRefEnv(gym.Env):
     def _tick_reward(self, torque):
         pos = self.motor.get_pos()
         vel = self.motor.get_vel()
-        # theta_err = (pos - self.base_target) * 2.0 * math.pi
-        # theta_err = (theta_err + math.pi) % (2.0 * math.pi) - math.pi
-        # theta_dot = vel * 2.0 * math.pi
-        # return -(theta_err ** 2 + 0.1 * theta_dot ** 2 + 0.001 * torque ** 2)
+
         energy = self.motor.data.energy[0] + self.motor.data.energy[1]
         energy_err = float(energy) - self.energy_top
+
+        d_action = (torque-self._prev_action)/self.lqr.max_torque
+        self._prev_action = torque
 
         theta_err = (pos - self.base_target[0]) * 2.0 * math.pi
         # Wrap to [-pi, pi] so the balance term matches the cos/sin observation.
@@ -94,15 +94,18 @@ class CascadedRefEnv(gym.Env):
         # keeps the energy term free to drive large swings during swing-up.
         upright_gate = math.exp(-(theta_err ** 2) / (2.0 * 0.5 ** 2))
         reward = -(self.energy_weight * energy_err ** 2
-                   + 0.5 * upright_gate * (1.0 * theta_err ** 2 + 0.0 * theta_dot_err ** 2))
+                   + 0.5 * upright_gate * (1.0 * theta_err ** 2 + 0.1 * theta_dot_err ** 2)
+                   + 0.0 * d_action ** 2)
         return reward
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
-        init_pos = self.np_random.uniform(-0.1, 0.1)
-        init_vel = self.np_random.uniform(0, 0)
+        init_pos = self.np_random.uniform(-0.5, 0.5)
+        init_vel = self.np_random.uniform(-1, 1)
         self.motor.reset_state(pos=init_pos, vel=init_vel)
         self._outer_count = 0
+        self._prev_action = 0.0
+        self.lqr._prev_target = self.base_target
         return self._obs(), {}
 
     def step(self, action):
@@ -111,7 +114,10 @@ class CascadedRefEnv(gym.Env):
         pos_ref = self.base_target[0] + float(a[0]) * self.ref_span
         vel_ref = self.base_target[1] + float(a[1]) * self.vel_span
         self.lqr.target = [pos_ref, vel_ref]
+        d_pos_ref = (self.lqr.target[0]-self.lqr._prev_target[0])/self.ref_span
+        d_vel_ref = (self.lqr.target[1]-self.lqr._prev_target[1])/self.vel_span
 
+        self.lqr._prev_target = self.lqr.target
         # Inner loop: LQR stabilizes toward the reference for outer_period ticks.
         reward = 0.0
         for _ in range(self.outer_period):
@@ -122,6 +128,7 @@ class CascadedRefEnv(gym.Env):
             if self.render_mode == "human":
                 self.render()
         reward /= self.outer_period
+        reward -= 0.0*(d_pos_ref**2+d_vel_ref**2)
 
         self._outer_count += 1
         truncated = self._outer_count >= self.max_outer_steps
