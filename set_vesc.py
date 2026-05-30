@@ -96,7 +96,7 @@ async def initialize_vesc(motor, brake_duration=3.0, brake_current=2.0, dt=0.02)
     await motor.rezero()
 
 
-async def set_vesc(motor, torque, torque_limit=5.0, max_velocity=3.0, max_temp=80,
+async def set_vesc(motor, torque, torque_limit=5.0, max_velocity=3.0, max_temp=40,
                    safety_brake_duration=2.0, safety_brake_dt=0.02, brake_current=3.0):
     """Command a torque (Nm) with the same safety clamps as set_moteus.
 

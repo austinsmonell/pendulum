@@ -12,7 +12,7 @@ sim_duration = 10.0   # seconds; only used when both flags are True
 
 
 # Shared controller parameters
-controller_type = "cascade"   # "pid", "lqr", "ppo", or "cascade"
+controller_type = "lqr"   # "pid", "lqr", "ppo", or "cascade"
 dt = 0.01             # control period (s) — 100 Hz
 target = (0.5, 0.0)     # rev, revs/s
 
@@ -20,8 +20,8 @@ ppo_model_path = "ppo_pendulum"  # saved PPO model (no .zip extension)
 
 # Cascade: RL outer loop sets a reference, inner LQR tracks it at loop freq.
 cascade_model_path = "ppo_cascade"  # outer-loop policy (trained by train_cascade.py)
-cascade_ref_span = 0.5     # rev; RL position target = target_pos +/- this
-cascade_vel_span = 2.0     # rev/s; RL velocity target = +/- this
+cascade_ref_span = 1.0     # rev; RL position target = target_pos +/- this
+cascade_vel_span = 1.0     # rev/s; RL velocity target = +/- this
 cascade_outer_period = 10  # inner LQR ticks per outer RL update (100 Hz -> 10 Hz)
 
 # PID gains
@@ -34,17 +34,21 @@ integral_limit = 1  # clamp on |integral| to prevent windup
 lqr_Q_diag = (10.0, 1.0)  # [theta_err, theta_dot]
 lqr_R = 1.0
 
-max_torque = 0.4  # sim has no set_moteus safety net; clamp here
+max_torque = 1.5  # sim has no set_moteus safety net; clamp here
 
 gravity, length, mass = -9.81, 0.44, 0.155
-print_period = 0.5 # print out period in seconds 
+print_period = 0.01 # print out period in seconds 
 
-# Hardware backend for run_on_hardware: "moteus" or "vesc"
-hardware_backend = "vesc"
+# Hardware backend for run_on_hardware: "moteus", "vesc" (USB), or "vesc_udp"
+hardware_backend = "vesc_udp"
 vesc_port = "COM4"
 vesc_pole_pairs = 15
 vesc_kt = 0.3588          # Nm/A; Kt = 8.27/Kv or 1.5*pole_pairs*flux_linkage
 vesc_direction = 1.0      # flip to -1.0 if the motor drives the wrong way
+
+# vesc_udp: VESC reached over WiFi/UDP via the Nano 33 IoT bridge
+vesc_udp_host = "192.168.0.111"   # bridge IP (printed on the Nano's USB Serial)
+vesc_udp_port = 5005
 
 def make_controller():
     if controller_type == "pid":
@@ -108,6 +112,11 @@ async def run_on_hardware(controller):
         from set_vesc import VescMotor, initialize_vesc as init_fn, set_vesc as set_fn
         motor = VescMotor(port=vesc_port, pole_pairs=vesc_pole_pairs,
                           kt=vesc_kt, direction=vesc_direction)
+    elif hardware_backend == "vesc_udp":
+        from set_vesc_udp import VescMotor, initialize_vesc as init_fn, set_vesc as set_fn
+        motor = VescMotor(host=vesc_udp_host, port=vesc_udp_port,
+                          pole_pairs=vesc_pole_pairs, kt=vesc_kt,
+                          direction=vesc_direction)
     else:
         raise ValueError(f"unknown hardware_backend: {hardware_backend!r}")
 
@@ -126,7 +135,7 @@ async def run_on_hardware(controller):
                 pos = motor.get_pos()
                 vel = motor.get_vel()
                 trq = motor.get_trq()
-                if iter % int(print_period/dt) == 1:
+                if iter % int(print_period/dt) == 0:
                     print(f"time={time.perf_counter()-init_time:+.3f} s  "
                         f"pos_cmd={controller.target_pos:+.3f} rev  "
                         f"pos={pos:+.3f} rev  "
@@ -174,7 +183,7 @@ async def run_in_sim(controller, duration=None):
                 motor.set_torque(torque_cmd)
                 motor.step_n(steps_per_cycle)
                 viewer.sync()
-                if iter % int(print_period/dt) == 1:
+                if iter % int(print_period/dt) == 0:
                     print(f"time={motor.data.time-sim_start:+.3f} s  "
                         f"pos_cmd={controller.target_pos:+.3f} rev  "
                         f"pos={motor.get_pos():+.3f} rev  "

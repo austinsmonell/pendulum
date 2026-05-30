@@ -23,7 +23,7 @@ class CascadedRefEnv(gym.Env):
     metadata = {"render_modes": ["human"], "render_fps": 100}
 
     def __init__(self, model_path="pendulum_big.xml", base_target=(0.5, 0.0),
-                 ref_span=0.5, vel_span=2.0, dt=0.01, outer_period=10,
+                 ref_span=1.0, vel_span=1.0, dt=0.01, outer_period=10,
                  max_torque=0.4, max_outer_steps=200, constants=(0, 0, 0),
                  lqr_Q=(10.0, 1.0), lqr_R=1.0, render_mode=None):
         super().__init__()
@@ -93,9 +93,13 @@ class CascadedRefEnv(gym.Env):
         # hold the upright once the energy term has brought it there. Gating it
         # keeps the energy term free to drive large swings during swing-up.
         upright_gate = math.exp(-(theta_err ** 2) / (2.0 * 0.5 ** 2))
+        # reward = -(self.energy_weight * energy_err ** 2
+        #            + 0.5 * upright_gate * (1.0 * theta_err ** 2 + 0.1 * theta_dot_err ** 2)
+        #            + 0.0 * d_action ** 2)
         reward = -(self.energy_weight * energy_err ** 2
-                   + 0.5 * upright_gate * (1.0 * theta_err ** 2 + 0.1 * theta_dot_err ** 2)
-                   + 0.0 * d_action ** 2)
+                   + 0.5 * (1.0 * theta_err ** 2 + 0.05 * theta_dot_err ** 2)
+                   + 0.00 * torque ** 2
+                   + 0.03 * d_action ** 2)
         return reward
 
     def reset(self, *, seed=None, options=None):
@@ -128,7 +132,10 @@ class CascadedRefEnv(gym.Env):
             if self.render_mode == "human":
                 self.render()
         reward /= self.outer_period
-        reward -= 0.0*(d_pos_ref**2+d_vel_ref**2)
+        # Action-rate penalty: discourage the outer loop from snapping its
+        # reference around (which forces the inner LQR to oscillate). d_pos_ref
+        # and d_vel_ref are normalized to action units (each in [-2, 2]).
+        reward -= 0.00 * (d_pos_ref ** 2 + d_vel_ref ** 2)
 
         self._outer_count += 1
         truncated = self._outer_count >= self.max_outer_steps
