@@ -6,7 +6,9 @@ you can compare against the ~10 ms (100 Hz) control budget. Only borrows
 crc16/command-ids from vesc_test -- it does not modify it.
 
 Requires the wifi_udp_bridge sketch flashed and on your network.
-
+connecting to YFI
+connected. IP = 192.168.0.111
+UDP port = 5005
 Usage:
     python vesc_udp_test.py --host 192.168.1.50
     python vesc_udp_test.py --host 192.168.1.50 --count 500

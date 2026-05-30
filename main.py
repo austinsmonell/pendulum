@@ -12,7 +12,7 @@ sim_duration = 10.0   # seconds; only used when both flags are True
 
 
 # Shared controller parameters
-controller_type = "cascade"   # "pid", "lqr", "ppo", or "cascade"
+controller_type = "lqr"   # "pid", "lqr", "ppo", or "cascade"
 dt = 0.01             # control period (s) — 100 Hz
 target_pos = 0.5     # rev
 
@@ -31,13 +31,13 @@ pos_ki = 0.02
 integral_limit = 1  # clamp on |integral| to prevent windup
 
 # LQR plant params + cost weights
-lqr_Q_diag = (5.0, 1.0)  # [theta_err, theta_dot]
+lqr_Q_diag = (10.0, 1.0)  # [theta_err, theta_dot]
 lqr_R = 1.0
 
 max_torque = 0.4  # sim has no set_moteus safety net; clamp here
-avg_window = 1       # cycles
 
 gravity, length, mass = -9.81, 0.44, 0.155
+print_period = 0.5 # print out period in seconds 
 
 # Hardware backend for run_on_hardware: "moteus" or "vesc"
 hardware_backend = "vesc"
@@ -114,10 +114,11 @@ async def run_on_hardware(controller):
     try:
         await init_fn(motor)
 
-        init_time = time.time()
+        init_time = time.perf_counter()
         next_iter = time.perf_counter()
-
+        iter = 0
         while True:
+            iter += 1
             try:
                 temp = motor.get_temp()
                 torque_cmd = controller.compute(motor.get_pos(), motor.get_vel())
@@ -125,24 +126,22 @@ async def run_on_hardware(controller):
                 pos = motor.get_pos()
                 vel = motor.get_vel()
                 trq = motor.get_trq()
-                print(f"time={time.time()-init_time:+.3f} s  "
-                    f"pos={pos:+.3f} rev  "
-                    f"vel={vel:+.3f} rev/s  "
-                    f"trq_cmd={torque_cmd:+.3f} Nm  "
-                    f"trq={trq:+.3f} Nm  "
-                    f"temp={temp:+.3f} C")
+                if iter % print_period/dt == 1:
+                    print(f"time={time.perf_counter()-init_time:+.3f} s  "
+                        f"pos={pos:+.3f} rev  "
+                        f"vel={vel:+.3f} rev/s  "
+                        f"trq_cmd={torque_cmd:+.3f} Nm  "
+                        f"trq={trq:+.3f} Nm  "
+                        f"temp={temp:+.3f} C")
             except (VelocityLimitExceeded, TemperatureLimitExceeded) as e:
                 print(f"safety stop: {e}")
                 break
 
             # Wait until next_iter, regardless of how inaccurate asyncio.sleep is
             next_iter += dt
-            while True:
-                remaining = next_iter - time.perf_counter()
-                if remaining <= 0:
-                    break
-                await asyncio.sleep(remaining)
 
+            while time.perf_counter() < next_iter:
+                pass
     finally:
         # Shield the stop so a cancellation (e.g. Ctrl+C) can't abort it
         # before the controller actually receives the stop command.
@@ -171,12 +170,12 @@ async def run_in_sim(controller, duration=None):
                 motor.set_torque(torque_cmd)
                 motor.step_n(steps_per_cycle)
                 viewer.sync()
-                
-                print(f"time={motor.data.time-sim_start:+.3f} s  "
-                      f"pos={motor.get_pos():+.3f} rev  "
-                      f"vel={motor.get_vel():+.3f} rev/s  "
-                      f"trq_cmd={torque_cmd:+.3f} Nm  "
-                      f"trq={motor.get_trq():+.3f} Nm")
+                if iter % print_period/dt == 1:
+                    print(f"time={motor.data.time-sim_start:+.3f} s  "
+                        f"pos={motor.get_pos():+.3f} rev  "
+                        f"vel={motor.get_vel():+.3f} rev/s  "
+                        f"trq_cmd={torque_cmd:+.3f} Nm  "
+                        f"trq={motor.get_trq():+.3f} Nm")
                 
                 # Synchronize wall clock to sim clock
                 sim_elapsed = motor.data.time - sim_start

@@ -24,8 +24,8 @@ class CascadedRefEnv(gym.Env):
 
     def __init__(self, model_path="pendulum_big.xml", base_target=(0.5, 0.0),
                  ref_span=0.5, vel_span=2.0, dt=0.01, outer_period=10,
-                 max_torque=0.4, max_outer_steps=800, constants=(0, 0, 0),
-                 lqr_Q=(4.0, 0.5), lqr_R=1.0, render_mode=None):
+                 max_torque=0.4, max_outer_steps=100, constants=(0, 0, 0),
+                 lqr_Q=(10.0, 1.0), lqr_R=1.0, render_mode=None):
         super().__init__()
         self.base_target = base_target
         self.ref_span = ref_span
@@ -99,8 +99,8 @@ class CascadedRefEnv(gym.Env):
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
-        init_pos = self.np_random.uniform(-0.5, 0.5)
-        init_vel = self.np_random.uniform(-1, 1)
+        init_pos = self.np_random.uniform(-0.1, 0.1)
+        init_vel = self.np_random.uniform(0, 0)
         self.motor.reset_state(pos=init_pos, vel=init_vel)
         self._outer_count = 0
         return self._obs(), {}
