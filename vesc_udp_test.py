@@ -15,9 +15,14 @@ Usage:
 """
 import argparse
 import socket
+import struct
 import time
 
-from vesc_test import crc16, COMM_FW_VERSION, COMM_GET_VALUES
+from vesc_test import crc16, COMM_FW_VERSION, COMM_GET_VALUES, COMM_SET_CURRENT
+
+# Master wraps an inner VESC packet in COMM_FORWARD_CAN and relays it over the
+# CAN bus to the slave at the given controller_id.
+COMM_FORWARD_CAN = 34
 
 
 def encode(payload: bytes) -> bytes:
@@ -86,12 +91,31 @@ class UdpVesc:
             if pkt is not None:
                 return pkt, time.perf_counter() - t0
 
+    def set_current(self, amps):
+        """Fire-and-forget motor current command (Amps) to the master VESC."""
+        payload = bytes([COMM_SET_CURRENT]) + struct.pack(">i", int(amps * 1000))
+        self.sock.sendto(encode(payload), self.addr)
+
+    def set_current_can(self, can_id, amps):
+        """Same SET_CURRENT command, but forwarded over CAN to the slave VESC
+        at the given controller_id (master must have CAN comms set up)."""
+        inner = bytes([COMM_SET_CURRENT]) + struct.pack(">i", int(amps * 1000))
+        payload = bytes([COMM_FORWARD_CAN, can_id & 0xFF]) + inner
+        self.sock.sendto(encode(payload), self.addr)
+
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--host", required=True, help="bridge IP (printed on its USB Serial)")
+    ap.add_argument("--host", default="192.168.0.111", help="bridge IP (printed on its USB Serial)")
     ap.add_argument("--port", type=int, default=5005)
     ap.add_argument("--count", type=int, default=200, help="latency samples")
+    ap.add_argument("--current", type=float, default=1.0,
+                    help="motor current in A to command for the duration of the "
+                         "test (re-sent each cycle so VESC's command timeout "
+                         "doesn't release it). 0 disables.")
+    ap.add_argument("--slave-id", type=int, default=30,
+                    help="if >= 0, ALSO forward the same SET_CURRENT to the "
+                         "slave VESC at this CAN node id (via COMM_FORWARD_CAN)")
     args = ap.parse_args()
 
     vesc = UdpVesc(args.host, args.port)
@@ -107,9 +131,18 @@ def main():
             print(f"Connected: VESC FW {p[1]}.{p[2]} hw='{hw}'  (first RTT {rtt * 1000:.1f} ms)")
 
         # 2) latency over GET_VALUES (realistic ~75-byte response).
+        if args.current != 0.0:
+            msg = f"Commanding {args.current:+.3f} A to master (re-sent each cycle)"
+            if args.slave_id >= 0:
+                msg += f", and to slave CAN id {args.slave_id} via forward"
+            print(msg + ".")
         rtts = []
         misses = 0
         for _ in range(args.count):
+            if args.current != 0.0:
+                vesc.set_current(args.current)
+                if args.slave_id >= 0:
+                    vesc.set_current_can(args.slave_id, args.current)
             _p, rtt = vesc.command(bytes([COMM_GET_VALUES]))
             if rtt is None:
                 misses += 1
@@ -134,6 +167,13 @@ def main():
             print("\nFor a stable 100 Hz (10 ms) balance loop, p99/max is what matters "
                   "-- a single spike over ~10 ms can topple the pendulum.")
     finally:
+        # Always release torque on master AND slave before closing.
+        try:
+            vesc.set_current(0.0)
+            if args.slave_id >= 0:
+                vesc.set_current_can(args.slave_id, 0.0)
+        except Exception:
+            pass
         vesc.close()
 
 
