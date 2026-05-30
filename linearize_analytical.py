@@ -62,7 +62,7 @@ def linearize_analytical(lin_state, constants):
 
 
 if __name__ == "__main__":
-    A, B = pendulum_AB(lin_state=(0.0, 0.0, 0.0),
+    A, B = linearize_analytical(lin_state=(0.0, 0.0, 0.0),
                        constants=(-9.81, 0.44, 0.155))
     print("A =")
     print(A)

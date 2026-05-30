@@ -12,8 +12,8 @@ sim_duration = 10.0   # seconds; only used when both flags are True
 
 
 # Shared controller parameters
-controller_type = "ppo"   # "pid", "lqr", "ppo", or "cascade"
-dt = 0.05             # control period (s) — 100 Hz
+controller_type = "cascade"   # "pid", "lqr", "ppo", or "cascade"
+dt = 0.01             # control period (s) — 100 Hz
 target = (0.5, 0.0)     # rev, revs/s
 
 ppo_model_path = "ppo_pendulum"  # saved PPO model (no .zip extension)
@@ -40,7 +40,7 @@ gravity, length, mass = -9.81, 0.44, 0.155
 print_period = 0.05 # print out period in seconds 
 
 # Hardware backend for run_on_hardware: "moteus", "vesc" (USB), or "vesc_udp"
-hardware_backend = "vesc_udp"
+hardware_backend = "vesc"
 vesc_port = "COM4"
 vesc_pole_pairs = 15
 vesc_kt = 0.3588          # Nm/A; Kt = 8.27/Kv or 1.5*pole_pairs*flux_linkage

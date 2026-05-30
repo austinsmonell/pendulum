@@ -3,7 +3,7 @@ import mujoco
 from scipy.linalg import logm
 
 
-def linearize_fd(lin_state, model_path="pendulum.xml",
+def linearize_fd(lin_state, model_path="pendulum_big.xml",
               joint_name="hinge", actuator_name="motor",
               eps=1e-6):
     """Linearized A, B matrices from a MuJoCo model via mjd_transitionFD.
@@ -52,7 +52,7 @@ def linearize_fd(lin_state, model_path="pendulum.xml",
 
 
 if __name__ == "__main__":
-    A, B = mujoco_AB(lin_state=(0.0, 0.0, 0.0))
+    A, B = linearize_fd(lin_state=(0.0, 0.0, 0.0))
     print("A =")
     print(A)
     print("B =")
