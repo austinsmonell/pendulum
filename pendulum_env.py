@@ -33,7 +33,7 @@ class PendulumTrackingEnv(gym.Env):
     metadata = {"render_modes": ["human"], "render_fps": 100}
 
     def __init__(self, model_path="pendulum_big.xml", target_pos=0.5, dt=0.05,
-                 max_torque=0.4, max_steps=500, render_mode=None):
+                 max_torque=0.4, max_steps=300, render_mode=None):
         super().__init__()
         self.target_pos = target_pos
         self.dt = dt
@@ -52,8 +52,9 @@ class PendulumTrackingEnv(gym.Env):
         self.energy_top = float(self.motor.data.energy[0])  # PE at top, KE=0
 
         self.max_theta_dot = 30.0  # rad/s, clip for a bounded observation
-        obs_high = np.array([1.0, 1.0, self.max_theta_dot], dtype=np.float32)
-        self.observation_space = spaces.Box(-obs_high, obs_high, dtype=np.float32)
+        obs_low = np.array([-1.0, -1.0, -self.max_theta_dot, 0], dtype=np.float32)
+        obs_high = np.array([1.0, 1.0, self.max_theta_dot, self.energy_top*2], dtype=np.float32)
+        self.observation_space = spaces.Box(obs_low, obs_high, dtype=np.float32)
         self.action_space = spaces.Box(-1.0, 1.0, shape=(1,), dtype=np.float32)
 
         self._step_count = 0

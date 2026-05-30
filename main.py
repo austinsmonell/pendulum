@@ -12,8 +12,8 @@ sim_duration = 10.0   # seconds; only used when both flags are True
 
 
 # Shared controller parameters
-controller_type = "lqr"   # "pid", "lqr", "ppo", or "cascade"
-dt = 0.01             # control period (s) — 100 Hz
+controller_type = "ppo"   # "pid", "lqr", "ppo", or "cascade"
+dt = 0.05             # control period (s) — 100 Hz
 target = (0.5, 0.0)     # rev, revs/s
 
 ppo_model_path = "ppo_pendulum"  # saved PPO model (no .zip extension)
@@ -34,10 +34,10 @@ integral_limit = 1  # clamp on |integral| to prevent windup
 lqr_Q_diag = (10.0, 1.0)  # [theta_err, theta_dot]
 lqr_R = 1.0
 
-max_torque = 1.5  # sim has no set_moteus safety net; clamp here
+max_torque = 0.4  # sim has no set_moteus safety net; clamp here
 
 gravity, length, mass = -9.81, 0.44, 0.155
-print_period = 0.01 # print out period in seconds 
+print_period = 0.05 # print out period in seconds 
 
 # Hardware backend for run_on_hardware: "moteus", "vesc" (USB), or "vesc_udp"
 hardware_backend = "vesc_udp"

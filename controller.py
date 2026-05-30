@@ -140,7 +140,7 @@ class RLController:
     def __init__(self, target, model_path, max_torque=1,
                  plant_model="pendulum_big.xml", max_theta_dot=30.0):
         from stable_baselines3 import PPO
-        self.target = target[0]
+        self.target = target
         self.max_torque = max_torque
         self.max_theta_dot = max_theta_dot
         self.model = PPO.load(model_path)
@@ -149,8 +149,8 @@ class RLController:
         self._mgl = mass * 9.81 * l_cg
 
     def compute(self, pos, vel):
-        theta_err = (pos - self.target) * 2.0 * math.pi
-        theta_dot = vel * 2.0 * math.pi
+        theta_err = (pos - self.target[0]) * 2.0 * math.pi
+        theta_dot = (vel - self.target[1]) * 2.0 * math.pi
         e_err = energy_error(theta_err, theta_dot, self._inertia, self._mgl)
         obs = np.array(
             [math.cos(theta_err), math.sin(theta_err),
